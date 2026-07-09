@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Universal AI Chat</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    <style>
+        #loading { position: fixed; inset: 0; background: white; display: flex; align-items: center; justify-content: center; z-index: 1000; }
+        .dark { background-color: #1a1a1a; color: white; }
+        .sidebar { transition: transform 0.3s ease; }
+        @media (max-width: 768px) { .sidebar { transform: translateX(-100%); position: absolute; z-index: 50; } .sidebar.active { transform: translateX(0); } }
+    </style>
+</head>
+<body class="h-screen flex overflow-hidden bg-gray-50 text-gray-900 dark:bg-[#131314] dark:text-gray-100">
+    <div id="loading">Loading App...</div>
+
+    <aside id="sidebar" class="sidebar w-64 h-full bg-gray-100 dark:bg-[#1e1f20] border-r border-gray-200 dark:border-gray-700 p-4 flex flex-col">
+        <button onclick="newChat()" class="w-full py-2 mb-4 bg-blue-600 text-white rounded-lg hover:bg-blue-700">+ New Chat</button>
+        <div id="historyList" class="flex-1 overflow-y-auto"></div>
+        <button onclick="toggleSettings()" class="mt-auto p-2 hover:bg-gray-200 dark:hover:bg-gray-700 rounded">Settings</button>
+    </aside>
+
+    <main class="flex-1 flex flex-col h-full relative">
+        <header class="p-4 flex items-center gap-4">
+            <button onclick="document.getElementById('sidebar').classList.toggle('active')" class="md:hidden">☰</button>
+            <h1 class="font-bold text-xl">AI Assistant</h1>
+            <button onclick="toggleDarkMode()" class="ml-auto">🌙/☀️</button>
+        </header>
+
+        <div id="chatContainer" class="flex-1 overflow-y-auto p-4 space-y-4"></div>
+
+        <div class="p-4">
+            <div class="flex gap-2 max-w-4xl mx-auto">
+                <input id="userInput" type="text" class="flex-1 p-3 rounded-xl border dark:bg-[#1e1f20] dark:border-gray-600" placeholder="Ask anything...">
+                <button onclick="sendMessage()" class="px-6 py-3 bg-blue-600 text-white rounded-xl">Send</button>
+            </div>
+        </div>
+    </main>
+
+    <div id="settingsModal" class="hidden fixed inset-0 bg-black/50 flex items-center justify-center p-4">
+        <div class="bg-white dark:bg-[#1e1f20] p-6 rounded-xl w-full max-w-md">
+            <h2 class="text-lg font-bold mb-4">Settings</h2>
+            <input id="apiKey" type="password" placeholder="OpenRouter API Key" class="w-full p-2 mb-2 border dark:bg-[#2c2c2c]">
+            <input id="modelName" type="text" value="deepseek/deepseek-r1:free" class="w-full p-2 mb-4 border dark:bg-[#2c2c2c]">
+            <button onclick="saveSettings()" class="w-full bg-blue-600 text-white py-2 rounded">Save</button>
+        </div>
+    </div>
+
+    <script>
+        // Initialization
+        const elements = {
+            loading: document.getElementById('loading'),
+            chatContainer: document.getElementById('chatContainer'),
+            userInput: document.getElementById('userInput')
+        };
+
+        let state = {
+            messages: [],
+            apiKey: localStorage.getItem('apiKey') || '',
+            model: localStorage.getItem('model') || 'deepseek/deepseek-r1:free',
+            darkMode: localStorage.getItem('darkMode') === 'true'
+        };
+
+        function init() {
+            if (state.darkMode) document.documentElement.classList.add('dark');
+            elements.loading.style.display = 'none';
+        }
+
+        async function sendMessage() {
+            const text = elements.userInput.value;
+            if (!text || !state.apiKey) return alert("Enter API Key in settings!");
+            
+            elements.userInput.value = '';
+            appendMessage('user', text);
+
+            const responseDiv = appendMessage('assistant', '');
+            
+            try {
+                const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+                    method: "POST",
+                    headers: { "Authorization": `Bearer ${state.apiKey}`, "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        model: state.model,
+                        messages: [{ role: "user", content: text }],
+                        stream: true
+                    })
+                });
+
+                const reader = response.body.getReader();
+                const decoder = new TextDecoder();
+                let fullText = "";
+
+                while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+                    const chunk = decoder.decode(value);
+                    const lines = chunk.split('\n');
+                    for (const line of lines) {
+                        if (line.startsWith('data: ') && line !== 'data: [DONE]') {
+                            const json = JSON.parse(line.slice(6));
+                            const content = json.choices[0].delta.content || "";
+                            fullText += content;
+                            responseDiv.innerHTML = marked.parse(fullText);
+                        }
+                    }
+                }
+            } catch (err) {
+                responseDiv.innerHTML = "Error: " + err.message;
+            }
+        }
+
+        function appendMessage(role, text) {
+            const div = document.createElement('div');
+            div.className = `p-4 rounded-xl max-w-[80%] ${role === 'user' ? 'ml-auto bg-blue-100 dark:bg-blue-900' : 'bg-gray-100 dark:bg-gray-800'}`;
+            div.innerHTML = marked.parse(text);
+            elements.chatContainer.appendChild(div);
+            return div;
+        }
+
+        function toggleDarkMode() {
+            state.darkMode = !state.darkMode;
+            document.documentElement.classList.toggle('dark');
+            localStorage.setItem('darkMode', state.darkMode);
+        }
+
+        function toggleSettings() { document.getElementById('settingsModal').classList.toggle('hidden'); }
+
+        function saveSettings() {
+            state.apiKey = document.getElementById('apiKey').value;
+            state.model = document.getElementById('modelName').value;
+            localStorage.setItem('apiKey', state.apiKey);
+            localStorage.setItem('model', state.model);
+            toggleSettings();
+        }
+
+        window.onload = init;
+    </script>
+</body>
+</html>
